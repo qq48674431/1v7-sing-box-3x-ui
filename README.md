@@ -1,5 +1,8 @@
 # sing-box 一键安装脚本 (GitHub 版)
 
+<!-- OPS-SCRIPT-RULE（_ops\stamp-rule.ps1 维护，勿手改） -->
+> **但凡有操作，都要对应相对应的脚本。**
+
 基于 [233boy/sing-box](https://github.com/233boy/sing-box) 修改。
 
 自动检测公网 IP，一键生成 7 种协议代理链接，安装即用。
