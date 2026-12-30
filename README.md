@@ -19,11 +19,25 @@
 - 支持 x86_64 和 ARM64 架构
 - 支持 Ubuntu / Debian / CentOS / SUSE / Alpine
 
-## 一键安装
+## 1v7-sing-box 一键安装
 
 ```bash
 bash <(curl -fsSL https://raw.githubusercontent.com/qq48674431/sing-box/main/install.sh)
 ```
+
+
+## 3x-ui 自定义一键安装
+
+```bash
+bash <(curl -fsSL https://raw.githubusercontent.com/qq48674431/sing-box/main/install.sh)
+```
+
+## linux-May-box 一键安装
+
+```bash
+bash <(curl -fsSL https://raw.githubusercontent.com/qq48674431/sing-box/main/install.sh)
+```
+
 
 ### 本地安装
 
