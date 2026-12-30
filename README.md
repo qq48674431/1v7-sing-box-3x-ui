@@ -32,12 +32,6 @@ bash <(curl -fsSL https://raw.githubusercontent.com/qq48674431/sing-box/main/ins
 bash <(curl -fsSL https://raw.githubusercontent.com/qq48674431/sing-box/main/install.sh)
 ```
 
-## linux-May-box 一键安装
-
-```bash
-bash <(curl -fsSL https://raw.githubusercontent.com/qq48674431/sing-box/main/install.sh)
-```
-
 
 ### 本地安装
 
