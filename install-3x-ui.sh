@@ -418,6 +418,10 @@ backup_matching_paths() {
     return 0
 }
 
+crontab_is_absent() {
+    grep -E "no crontab for|(can't|cannot) open.*No such file or directory" >/dev/null
+}
+
 create_private_backup() {
     local base ts now manifest p f cron_error
     base="$(rp /root/.local/state/3x-ui-oneclick/backups)"
@@ -485,13 +489,12 @@ create_private_backup() {
         if (umask 077; LC_ALL=C crontab -l > "$BACKUP_DIR/crontab.root") 2>"$cron_error"; then
             chmod 600 -- "$BACKUP_DIR/crontab.root" || die "备份失败：无法设置 crontab 快照权限；旧数据未改动"
         else
-            grep -Fq 'no crontab for' "$cron_error" || die "备份失败：无法读取 root crontab；旧数据未改动"
+            crontab_is_absent < "$cron_error" || die "备份失败：无法读取 root crontab；旧数据未改动"
             rm -f -- "$BACKUP_DIR/crontab.root" 2>/dev/null || true
         fi
     fi
 
-    # 防止复制来的文件/目录权限过宽；不跟随符号链接修改外部目标。收紧失败则中止（旧数据未改动）。
-    find "$BACKUP_DIR" ! -type l -exec chmod go-rwx -- {} + || die "备份失败：无法收紧备份文件权限；旧数据未改动"
+    # 外层 700 隔离访问；保留镜像文件及系统父目录的原权限，供按子路径恢复。
     chmod 700 -- "$BACKUP_DIR" || die "备份失败：无法设置备份目录权限；旧数据未改动"
     log "已创建单设备私有备份：${BACKUP_DIR}（仅 root 可读，未打印任何凭据）"
 }
@@ -505,7 +508,6 @@ refresh_stopped_config_backup() {
     dest="$BACKUP_DIR/fs/etc/x-ui"
     # 首份备份已在停服前生成；现在本实例进程已全部退出，重采配置和 SQLite/WAL。
     cp -a -- "$src" "$staged" || die "备份失败：无法复制停服后的配置，停止后续删除"
-    find "$staged" ! -type l -exec chmod go-rwx -- {} + || die "备份失败：无法收紧停服配置备份权限"
     mv -- "$dest" "$BACKUP_DIR/live-config" || die "备份失败：无法保留首份配置备份"
     mv -- "$staged" "$dest" || die "备份失败：无法发布停服后的配置备份（首份仍在 live-config）"
     printf 'config_snapshot=after_instance_processes_stopped\n' >> "$BACKUP_DIR/manifest.txt"
@@ -527,7 +529,9 @@ stop_old_services() {
         if systemctl is-active --quiet x-ui || [ -f "$(rp /etc/systemd/system/x-ui.service)" ] ||
             [ -f "$(rp /lib/systemd/system/x-ui.service)" ] || [ -f "$(rp /usr/lib/systemd/system/x-ui.service)" ]; then
             systemctl stop x-ui >/dev/null 2>&1 || die "SERVICE_STOP_FAILED: 无法停止旧 x-ui，停止后续删除"
-            systemctl disable x-ui >/dev/null 2>&1 || die "SERVICE_STOP_FAILED: 无法禁用旧 x-ui 自启，停止后续删除"
+            if systemctl is-enabled --quiet x-ui; then
+                systemctl disable x-ui >/dev/null 2>&1 || die "SERVICE_STOP_FAILED: 无法禁用旧 x-ui 自启，停止后续删除"
+            fi
         fi
         local timer service
         timer="$(rp /etc/systemd/system/3x-ui-pg-maintenance.timer)"
@@ -587,12 +591,8 @@ retire_cert_cron() {
     command -v crontab >/dev/null 2>&1 || return 0
     local existing filtered
     if ! existing="$(LC_ALL=C crontab -l 2>&1)"; then
-        case "$existing" in
-            *"no crontab for"*) return 0 ;;
-            *)
-                die "CRON_RETIRE_FAILED: 无法读取 crontab，停止后续删除"
-                ;;
-        esac
+        if printf '%s\n' "$existing" | crontab_is_absent; then return 0; fi
+        die "CRON_RETIRE_FAILED: 无法读取 crontab，停止后续删除"
     fi
     filtered="$(printf '%s\n' "$existing" | awk '!((index($0, "# x-ui managed IP certificate") > 0) && (index($0, ".xui-ip-ssl/renew-v1") > 0))')"
     if [ "$filtered" != "$existing" ]; then
@@ -634,7 +634,7 @@ remove_jail_section() {
     ' "$file" > "$tmp"; then
         return 1
     fi
-    mv -f -- "$tmp" "$file" || return 1
+    cat -- "$tmp" > "$file" || return 1
     return 0
 }
 
@@ -730,9 +730,11 @@ remove_old_files_and_units() {
         systemctl daemon-reload >/dev/null 2>&1 || true
         # 只重置本实例相关单元，避免越界清理其他服务的 failed 状态
         systemctl reset-failed x-ui.service >/dev/null 2>&1 || true
-        for f in "${OWNED_MAINTENANCE_UNITS[@]}"; do
-            systemctl reset-failed "$f" >/dev/null 2>&1 || true
-        done
+        if [ "${#OWNED_MAINTENANCE_UNITS[@]}" -gt 0 ]; then
+            for f in "${OWNED_MAINTENANCE_UNITS[@]}"; do
+                systemctl reset-failed "$f" >/dev/null 2>&1 || true
+            done
+        fi
     fi
 }
 
@@ -752,7 +754,7 @@ verify_old_instance_removed() {
         [ -z "$entry" ] && return 0
         sleep 0.5
     done
-    die "清理失败：${PANEL_PORT} 端口仍被占用（$(listeners_on_port "$PANEL_PORT" | tr '\n' ' ')）"
+    die "清理失败：${PANEL_PORT} 端口仍被占用（${entry//$'\n'/ }）"
 }
 
 retire_old_instance() {
@@ -794,7 +796,7 @@ ensure_service_sqlite_env() {
             die "无法重写服务环境文件 ${env_file}"
         fi
         chmod 600 -- "$tmp" || die "无法设置服务环境文件权限"
-        mv -f -- "$tmp" "$env_file" || die "无法更新服务环境文件 ${env_file}"
+        cat -- "$tmp" > "$env_file" || die "无法更新服务环境文件 ${env_file}"
     else
         (umask 077; : > "$env_file") || die "无法写入服务环境文件 ${env_file}"
     fi
@@ -851,13 +853,11 @@ redact_text_line() {
     local line="$1"
     # 先去 ANSI 颜色，再按大小写无关字段隐藏整行，避免空格/引号/多字段留下半截值。
     line="$(printf '%s\n' "$line" | sed -E $'s/\033\\[[0-?]*[ -/]*[@-~]//g')"
-    local sensitive='(^|[^[:alnum:]])(xui_)?(api[ _-]?)?(token|password|cookie|authorization|secret|private[ _-]?key)["[:space:]]*[:=]'
-    if [[ "${line,,}" =~ $sensitive ]]; then
+    local sensitive='(^|[^[:alnum:]])(xui_)?(api[ _-]?)?(token|password|cookie|authorization|secret|private[ _-]?key|db[ _-]?dsn|dsn)["[:space:]]*[:=]'
+    local credentials='postgres(ql)?://[^[:space:]]+:[^[:space:]]+@|bearer[[:space:]]+'
+    if [[ "${line,,}" =~ $sensitive || "${line,,}" =~ $credentials ]]; then
         printf '<redacted sensitive log line>\n'
         return 0
-    fi
-    if [ -n "${PANEL_PASS:-}" ]; then
-        line="${line//${PANEL_PASS}/<redacted>}"
     fi
     printf '%s\n' "$line"
 }
@@ -963,9 +963,10 @@ configure_panel() {
 # ---------------------------------------------------------------------------
 
 open_firewall_port() {
-    local port="$1" detected=0
-    if command -v ufw >/dev/null 2>&1; then
+    local port="$1" detected=0 managed=0
+    if command -v ufw >/dev/null 2>&1 && LC_ALL=C ufw status 2>/dev/null | grep -E '^Status: active[[:space:]]*$' >/dev/null; then
         detected=1
+        managed=1
         if ufw allow "${port}/tcp" >/dev/null 2>&1; then
             FIREWALL_ACTIONS+=("ufw allow ${port}/tcp 已提交")
             FIREWALL_V4="ufw 规则已提交（未重启验证）"
@@ -978,8 +979,9 @@ open_firewall_port() {
         fi
     fi
 
-    if command -v firewall-cmd >/dev/null 2>&1 && firewall-cmd --state >/dev/null 2>&1; then
+    if [ "$managed" -eq 0 ] && command -v firewall-cmd >/dev/null 2>&1 && firewall-cmd --state >/dev/null 2>&1; then
         detected=1
+        managed=1
         if firewall-cmd --permanent --add-port="${port}/tcp" >/dev/null 2>&1; then
             firewall-cmd --reload >/dev/null 2>&1 || warn "firewalld reload 失败；永久规则是否进入运行态未验证"
             FIREWALL_ACTIONS+=("firewalld permanent ${port}/tcp 已提交")
@@ -992,7 +994,7 @@ open_firewall_port() {
         fi
     fi
 
-    if command -v iptables >/dev/null 2>&1; then
+    if [ "$managed" -eq 0 ] && command -v iptables >/dev/null 2>&1; then
         detected=1
         if iptables -C INPUT -p tcp --dport "$port" -j ACCEPT >/dev/null 2>&1 ||
             iptables -I INPUT -p tcp --dport "$port" -j ACCEPT >/dev/null 2>&1; then
@@ -1078,7 +1080,7 @@ service_is_enabled() {
     if [ "$INIT_SYSTEM" = "systemd" ]; then
         systemctl is-enabled --quiet x-ui
     else
-        rc-update show default 2>/dev/null | awk '{print $1}' | grep -Fxq 'x-ui'
+        rc-update show default 2>/dev/null | awk '$1 == "x-ui" { found=1 } END { exit !found }'
     fi
 }
 
@@ -1176,9 +1178,21 @@ verify_final_service_state() {
 }
 
 response_has_success() {
-    # 上游统一响应封套以 success 开头；避免把嵌套字段、HTML 或 true 的前缀当成成功。
+    # login/API 的结构体封套；CSRF 的 gin.H map 使用专门的双键校验。
     tr -d '\r\n' < "$1" | grep -E '^[[:space:]]*\{[[:space:]]*"success"[[:space:]]*:[[:space:]]*true[[:space:]]*[,}]' |
         grep -E '\}[[:space:]]*$' >/dev/null
+}
+
+csrf_response_token() {
+    local body token_first success_first
+    body="$(cat -- "$1")" || return 1
+    token_first='^[[:space:]]*\{[[:space:]]*"obj"[[:space:]]*:[[:space:]]*"([A-Za-z0-9_-]+)"[[:space:]]*,[[:space:]]*"success"[[:space:]]*:[[:space:]]*true[[:space:]]*\}[[:space:]]*$'
+    success_first='^[[:space:]]*\{[[:space:]]*"success"[[:space:]]*:[[:space:]]*true[[:space:]]*,[[:space:]]*"obj"[[:space:]]*:[[:space:]]*"([A-Za-z0-9_-]+)"[[:space:]]*\}[[:space:]]*$'
+    if [[ "$body" =~ $token_first || "$body" =~ $success_first ]]; then
+        printf '%s' "${BASH_REMATCH[1]}"
+    else
+        return 1
+    fi
 }
 
 verify_panel_auth() {
@@ -1188,7 +1202,7 @@ verify_panel_auth() {
     create_temp_file payload "3x-ui-login-payload" || die "无法创建登录载荷临时文件"
     create_temp_file resp "3x-ui-response" || die "无法创建响应临时文件"
     create_temp_file csrf_header "3x-ui-csrf-header" || die "无法创建 CSRF 请求头临时文件"
-    chmod 600 -- "$cookie" "$payload" "$resp" 2>/dev/null || true
+    chmod 600 -- "$cookie" "$payload" "$resp" "$csrf_header" || die "无法设置认证临时文件权限"
 
     # 1) 登录页
     code="$(curl -q --noproxy '*' -sS --connect-timeout 5 --max-time 15 -o "$resp" -w '%{http_code}' "$base_url" 2>/dev/null)" || die "LOGIN_PAGE_FAILED: 登录页 HTTP 传输失败"
@@ -1202,8 +1216,7 @@ verify_panel_auth() {
     if [ "$code" != "200" ]; then
         die "CSRF_FAILED: 获取 CSRF token 失败（HTTP ${code:-000}）"
     fi
-    response_has_success "$resp" || die "CSRF_FAILED: CSRF 响应未返回成功封套"
-    token="$(sed -nE 's/.*"obj"[[:space:]]*:[[:space:]]*"([^"]+)".*/\1/p' "$resp" | head -n 1)"
+    token="$(csrf_response_token "$resp")" || die "CSRF_FAILED: CSRF 响应未返回成功双键封套"
     case "$token" in
         "" | *[!A-Za-z0-9_-]*)
             die "CSRF_FAILED: CSRF token 缺失或格式异常"

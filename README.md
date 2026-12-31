@@ -120,7 +120,7 @@ exit "$rc"
    - 检查 8080 端口监听归属：空闲或属于旧 x-ui 实例才继续；查询工具失败报 `LISTENER_QUERY_FAILED`，被无法确认 PID 或非本实例进程占用时直接失败，旧数据与原服务不变，不终止其他进程；备份后、停止旧服务前再次核对端口归属；
    - 预下载官方最新 `install.sh`（`--connect-timeout 15 --max-time 60`），校验非空并执行 `bash -n` 语法检查。失败则非零退出且不进入清理阶段。
 2. **删除前创建单设备私有备份**
-   - 备份目录：`/root/.local/state/3x-ui-oneclick/backups/<UTC时间>-<pid>/`，目录权限 `700`、文件去除组/其他权限，仅 root 可读；
+   - 备份目录：`/root/.local/state/3x-ui-oneclick/backups/<UTC时间>-<pid>/`，外层备份目录及其上级 backups 权限 `700`，通过外层限制访问；镜像内部保留原文件权限，不递归改变系统父目录权限；
    - 备份旧实例文件到 `fs/`（镜像绝对路径），包括 `/etc/x-ui`、`/usr/local/x-ui`、`/var/log/x-ui`、x-ui CLI、`/etc/default/x-ui`、`/etc/sysconfig/x-ui`、`/etc/conf.d/x-ui`、Systemd/OpenRC 单元、维护单元、实例专属 fail2ban 与 IP 证书状态、root crontab 快照等；
    - 仅打印备份路径，不打印任何凭据、Token 或数据库内容；
    - 首份**人工恢复用文件备份**在停服前生成；终止本实例进程后、删除数据前，会再次复制 `/etc/x-ui`（含 SQLite/WAL）到 `fs/etc/x-ui`，首份配置保存在备份目录 `live-config`；未在真实 Linux 验证数据库恢复，恢复前仍需检查完整性；这不是事务回滚，失败时不自动恢复；目录枚举、crontab 读取（明确无 crontab 除外）或补采失败会中止后续删除。
@@ -135,7 +135,7 @@ exit "$rc"
 5. **官方最新安装器**
    - 每次执行都从 `https://raw.githubusercontent.com/mhsanaei/3x-ui/master/install.sh` 预下载官方最新 `install.sh`，不复制、不修改官方脚本体；
    - 以 `XUI_NONINTERACTIVE=1 XUI_DB_TYPE=sqlite XUI_SSL_MODE=none XUI_PANEL_PORT=8080 XUI_WEB_BASE_PATH=jing XUI_USERNAME=admin XUI_PASSWORD=admin` 非交互执行，使用已预检存在的 `timeout` 给安装阶段设置 1800 秒总时限，超时时提示系统可能已部分修改；
-   - 官方 stdout/stderr 写入私有临时文件后脱敏输出，先去除 ANSI 颜色，大小写无关地隐藏含 `API Token`、`Password`、`XUI_API_TOKEN` 等敏感字段的整行，并替换固定密码原值；其他错误信息与官方退出码保留；登录载荷与 CSRF 请求头使用 600 临时文件，避免值进入 `curl` 命令行参数（官方 `x-ui setting -password` 仍需按官方 CLI 接口传参）；临时文件统一纳入退出/可捕获中断清理，SIGKILL 无法执行 trap。
+   - 官方 stdout/stderr 写入私有临时文件后脱敏输出，先去除 ANSI 颜色，大小写无关地隐藏含 Token、Password、Cookie、DSN、带凭据 PostgreSQL URL 或 Bearer 的整行；保留正常用户名行，不再全局替换短密码子串；其他错误信息与官方退出码保留；登录载荷与 CSRF 请求头使用 600 临时文件，避免值进入 `curl` 命令行参数（官方 `x-ui setting -password` 仍需按官方 CLI 接口传参）；临时文件统一纳入退出/可捕获中断清理，SIGKILL 无法执行 trap。
 6. **固定配置与监听**
    - 装完后用官方 CLI 再次设置 `-username admin -password admin -port 8080 -webBasePath /jing/`，并校验 `setting -show` 的 `port: 8080`、`webBasePath: /jing/`；
    - 读取 `x-ui setting -getListen`；读取/解析失败明确报 `GET_LISTEN_FAILED`，若为具体网卡则清空并回读，仍非空则报 `LISTEN_NOT_WILDCARD`，只有 `listenIP` 为空（监听所有网卡）才通过。
@@ -148,7 +148,7 @@ exit "$rc"
    - 错误凭据报 `AUTH_FAILED`（不做第二次凭据尝试），CSRF 拒绝报 `CSRF_FAILED`，受保护资源失败报 `PROTECTED_RESOURCE_FAILED`，均非零退出；不输出 Token/Cookie/密码。
    - 本机认证请求禁用代理与用户 `.curlrc`，HTTP 传输失败即中止；认证和公网自检之后，再核对服务 active/enabled、监听二进制身份与数据库环境，服务已退出或监听已改变时不报告成功。
 9. **防火墙与公网自检**
-   - ufw / firewalld / iptables + ip6tables 存在时尽力处理；nftables 不自动改写未知规则，仅检测到默认 DROP 时告警；
+   - 优先使用 active 的 ufw，否则使用运行中的 firewalld；有活跃管理器时不穿透写原始 iptables/ip6tables，即使管理器放行失败也保留其错误报告；只有没有活跃管理器时才处理原始规则；nftables 不自动改写未知规则，仅查询并在默认 DROP 时告警；
    - 如实分别报告 IPv4、IPv6、持久化机制与“重启后未验证”状态；iptables/ip6tables 只处理运行时规则，不执行全局 save 或改写 `rules.v4`/`rules.v6`，避免固化其他程序的临时规则；ufw IPv6 是否启用、reload 失败与 nftables 查询失败均明确标注；
    - 公网地址自检（本机访问自身公网 IP）仅作提示，失败不判定安装失败；外部可达性仍需云安全组与外部机器验证。
 
@@ -166,18 +166,32 @@ exit "$rc"
 ### 私有备份与失败恢复
 
 - 备份路径由脚本在开始清理前打印：`/root/.local/state/3x-ui-oneclick/backups/<UTC时间>-<pid>/`；清单 `manifest.txt` 记录时间与备份路径，`fs/` 按原绝对路径镜像保存文件，crontab 快照在 `crontab.root`。
-- 备份目录权限为 `700`，内部非符号链接文件已移除组/其他权限；不要将备份或 `install-result.env` 内容粘贴到工单/聊天。
+- 备份目录及其上级 backups 权限为 `700`，清单和 crontab 快照为 `600`，镜像内部保留源文件模式；不要将备份或 `install-result.env` 内容粘贴到工单/聊天。
 - 清理或安装中途失败时脚本**不会自动回滚**。人工恢复思路（在确认失败后执行，按实际备份内容调整）：
   ```bash
   BACKUP='/root/.local/state/3x-ui-oneclick/backups/<时间>-<pid>'
-  systemctl stop x-ui 2>/dev/null || true
-  rm -rf /usr/local/x-ui /etc/x-ui /var/log/x-ui
-  cp -a "$BACKUP/fs/." /
-  [ -f "$BACKUP/crontab.root" ] && crontab "$BACKUP/crontab.root"
-  systemctl daemon-reload
+  [ -d "$BACKUP/fs" ] || exit 1
+  systemctl stop x-ui || exit 1
+  rm -rf /usr/local/x-ui /etc/x-ui /var/log/x-ui || exit 1
+  # 只复制明确的实例子路径，绝不把整个 fs 镜像复制到 /。
+  for path in /usr/local/x-ui /etc/x-ui /var/log/x-ui \
+      /usr/bin/x-ui /usr/local/bin/x-ui /etc/default/x-ui \
+      /etc/sysconfig/x-ui /etc/conf.d/x-ui \
+      /etc/systemd/system/x-ui.service /etc/systemd/system/x-ui.service.d \
+      /etc/init.d/x-ui; do
+      src="$BACKUP/fs$path"
+      if [ -e "$src" ] || [ -L "$src" ]; then
+          mkdir -p -- "${path%/*}" || exit 1
+          cp -a -- "$src" "${path%/*}/" || exit 1
+      fi
+  done
+  if [ -f "$BACKUP/crontab.root" ]; then
+      crontab "$BACKUP/crontab.root" || exit 1
+  fi
+  systemctl daemon-reload || exit 1
   systemctl start x-ui
   ```
-  若旧实例只使用 OpenRC，请相应替换为 `rc-service x-ui restart`。恢复旧数据库前建议再次备份当前状态。
+  恢复出错立即停止，不要启动服务；库内单元、自启链接、维护单元及证书路径须按清单逐项恢复，不能复制系统父目录；共享 jail.conf/jail.local 仅合并本实例段，不能整文件覆盖其他业务配置。若旧实例只使用 OpenRC，请相应替换为 `rc-service x-ui restart`。恢复旧数据库前建议再次备份当前状态。
 - 另外，官方安装器会在 `/etc/x-ui/install-result.env`（mode 600）记录本次安装凭据/Token；脚本不打印其内容，请限制该文件访问。
 
 ### 历史验证记录与当前边界
