@@ -9,9 +9,10 @@
 #   1. 清空本机已有的 x-ui / 3x-ui 安装、配置、数据库、服务与进程（可重复执行）
 #   2. 拉取 MHSanaei/3x-ui 官方最新 install.sh 并以非交互方式安装
 #   3. 通过官方 CLI 固定面板配置：端口 8080、路径 /jing/、用户名 admin、密码 admin
-#   4. 放行防火墙端口，重启服务，校验 8080 端口与面板登录页可访问
+#   4. 放行防火墙端口，重启服务，校验服务监听所有网卡、8080 端口与面板登录页可访问
 #
 # 注意：面板仅提供 HTTP，请仅在测试或受控环境使用，或自行在前面加反向代理 / TLS。
+# 若脚本执行成功后外部仍无法访问，请优先检查云厂商安全组是否放行入方向 TCP 8080。
 
 set -euo pipefail
 
@@ -45,6 +46,28 @@ trap cleanup_tmp EXIT
 
 [ "$(id -u)" -eq 0 ] || die "请使用 root 用户执行"
 command -v curl >/dev/null 2>&1 || die "缺少 curl，无法下载官方安装脚本"
+
+# 尽力获取本机公网 IP：外部服务 + 常见云平台 metadata 兜底。
+get_public_ip() {
+    local url ip
+    for url in https://api.ipify.org https://ipv4.icanhazip.com; do
+        ip="$(curl -fsS --connect-timeout 5 --max-time 8 "$url" 2>/dev/null | tr -d '[:space:]' || true)"
+        if [ -n "$ip" ]; then
+            printf '%s\n' "$ip"
+            return 0
+        fi
+    done
+    for url in \
+        http://100.100.100.200/latest/meta-data/eipv4 \
+        http://169.254.169.254/latest/meta-data/public-ipv4; do
+        ip="$(curl -fsS --connect-timeout 2 --max-time 3 "$url" 2>/dev/null | tr -d '[:space:]' || true)"
+        if [ -n "$ip" ]; then
+            printf '%s\n' "$ip"
+            return 0
+        fi
+    done
+    return 1
+}
 
 # 仅移除 x-ui / 3x-ui 自身相关内容，不触碰其他业务数据。
 cleanup_old_xui() {
@@ -162,6 +185,18 @@ configure_panel() {
     printf '%s\n' "$show"
     grep -Fxq "port: ${PANEL_PORT}" <<<"$show" || die "面板端口校验失败"
     grep -Fxq "webBasePath: ${PANEL_PATH}" <<<"$show" || die "面板路径校验失败"
+
+    # 确保 webListen 为空，表示监听所有网卡（*:8080 / [::]:8080）。
+    local listen_output listen_ip
+    listen_output="$("$xui_bin" setting -getListen 2>&1 || true)"
+    listen_ip="$(printf '%s\n' "$listen_output" | awk -F': ' '/^listenIP:/ {print $2}' | tr -d '[:space:]')"
+    case "$listen_ip" in
+        "" | "0.0.0.0" | "::" | "*") ;;
+        *)
+            log "当前面板监听地址为 ${listen_ip}，改为监听所有网卡..."
+            "$xui_bin" setting -listenIP "" >/dev/null || die "无法将面板监听地址设为所有网卡"
+            ;;
+    esac
 }
 
 open_firewall_port() {
@@ -192,6 +227,39 @@ open_firewall_port() {
         elif [ -d /etc/iptables ] && command -v iptables-save >/dev/null 2>&1; then
             iptables-save > /etc/iptables/rules.v4 2>/dev/null || true
         fi
+    fi
+
+    # nftables 规则形态多样，不自动改写未知规则，只检测默认 DROP 并给出提示。
+    if command -v nft >/dev/null 2>&1; then
+        local nft_ruleset
+        nft_ruleset="$(nft list ruleset 2>/dev/null || true)"
+        if [ -n "$nft_ruleset" ] && printf '%s\n' "$nft_ruleset" | grep -Eq 'hook input.*policy drop|policy drop;'; then
+            warn "检测到 nftables 已有规则或 input 默认 DROP；脚本不会自动改写 nftables 规则。"
+            warn "若外部仍无法访问，请执行 nft list ruleset 检查，并放行入方向 TCP ${port}。"
+        fi
+    fi
+}
+
+check_listener_all_interfaces() {
+    local addrs=""
+    if command -v ss >/dev/null 2>&1; then
+        addrs="$(ss -ltn 2>/dev/null | awk -v p=":${PANEL_PORT}$" '$4 ~ p {print $4}')"
+    elif command -v netstat >/dev/null 2>&1; then
+        addrs="$(netstat -ltn 2>/dev/null | awk -v p=":${PANEL_PORT}$" '$4 ~ p {print $4}')"
+    fi
+    [ -n "$addrs" ] || die "未找到 ${PANEL_PORT} 端口监听记录"
+
+    local addr external=0
+    while IFS= read -r addr; do
+        [ -n "$addr" ] || continue
+        case "$addr" in
+            127.*:"${PANEL_PORT}" | "[::1]:${PANEL_PORT}" | "::1:${PANEL_PORT}") ;;
+            *) external=1 ;;
+        esac
+    done <<<"$addrs"
+
+    if [ "$external" -ne 1 ]; then
+        die "x-ui 仅监听本机回环地址（${addrs}），外部无法访问；请执行 x-ui setting -listenIP \"\" 后重启 x-ui"
     fi
 }
 
@@ -239,6 +307,8 @@ restart_and_verify() {
         die "x-ui 未监听 ${PANEL_PORT} 端口"
     fi
 
+    check_listener_all_interfaces
+
     if command -v ss >/dev/null 2>&1; then
         ss -ltnp 2>/dev/null | grep -E "[:.]${PANEL_PORT}[[:space:]]" || true
     fi
@@ -254,8 +324,24 @@ restart_and_verify() {
     esac
 
     local ip
-    ip="$(curl -fsS --connect-timeout 5 --max-time 8 https://api.ipify.org 2>/dev/null || true)"
+    ip="$(get_public_ip || true)"
     [ -n "$ip" ] || ip="<服务器公网IP>"
+
+    if [ "$ip" != "<服务器公网IP>" ]; then
+        local public_code
+        public_code="$(curl -sS --connect-timeout 4 --max-time 8 -o /dev/null -w '%{http_code}' \
+            "http://${ip}:${PANEL_PORT}${PANEL_PATH}" 2>/dev/null || true)"
+        case "$public_code" in
+            200|301|302|303|307|308)
+                log "公网地址自检 http://${ip}:${PANEL_PORT}${PANEL_PATH} 返回 HTTP ${public_code}"
+                ;;
+            *)
+                warn "本机访问公网地址 http://${ip}:${PANEL_PORT}${PANEL_PATH} 返回 ${public_code:-000}。"
+                warn "可能是云主机不支持 NAT 回环，或云安全组/本机防火墙未放行 TCP ${PANEL_PORT}；"
+                warn "请从外部机器执行 curl -v http://${ip}:${PANEL_PORT}${PANEL_PATH} 复核。"
+                ;;
+        esac
+    fi
 
     echo
     log "安装完成："
@@ -263,6 +349,9 @@ restart_and_verify() {
     echo "  用户名:   ${PANEL_USER}"
     echo "  密码:     ${PANEL_PASS}"
     echo "  面板设置: x-ui setting -show"
+    echo "  提示: 外部访问需在云控制台安全组入方向放行 TCP ${PANEL_PORT}；面板当前为 HTTP 明文。"
+    echo "  排错: ssh 登录后执行 ss -ltnp | grep ':${PANEL_PORT}' 应看到 *:${PANEL_PORT} 或 0.0.0.0:${PANEL_PORT}；"
+    echo "        若只有 127.0.0.1:${PANEL_PORT} 则检查 x-ui setting -getListen；Bad Gateway 通常来自代理/网关而非面板。"
 }
 
 cleanup_old_xui

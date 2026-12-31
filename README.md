@@ -32,13 +32,64 @@ bash <(curl -fsSL https://raw.githubusercontent.com/qq48674431/sing-box/main/ins
 bash <(curl -fsSL https://raw.githubusercontent.com/qq48674431/1v7-sing-box-3x-ui/main/install-3x-ui.sh)
 ```
 
-安装前会清空本机已有的 x-ui / 3x-ui 数据，随后拉取 [MHSanaei/3x-ui](https://github.com/MHSanaei/3x-ui) 官方最新 `install.sh` 安装，并在装完后固定配置：
+固定配置：
 
 - 面板端口：`8080`
 - 后台路径：`/jing/`
 - 用户名 / 密码：`admin` / `admin`
 
-脚本可重复执行；安装结束后会自动放行防火墙的 8080 端口并重启 x-ui 服务。面板为 HTTP 明文访问，请按需自行配置 TLS 反向代理。
+脚本行为：
+
+1. 先清空本机已有的 x-ui / 3x-ui 服务、进程、Systemd/OpenRC 单元、`/usr/local/x-ui`、`/etc/x-ui`、`/var/log/x-ui`、旧数据库与相关环境文件，可重复执行（幂等重装）。
+2. 每次执行都重新拉取 [MHSanaei/3x-ui](https://github.com/MHSanaei/3x-ui) 官方最新 `install.sh`，不复制、不修改官方脚本体，以非交互模式安装。
+3. 装完后通过官方 CLI（`x-ui setting`）再次固定端口 `8080`、路径 `/jing/`、用户名 `admin`、密码 `admin`。
+4. 放行防火墙（ufw / firewalld / iptables；检测到 nftables 默认 DROP 时给出提示），重启 x-ui 服务，校验服务监听所有网卡（`*:8080` / `0.0.0.0:8080`）、本机登录页返回 HTTP 2xx/3xx，并尽力做一次公网地址自检。
+
+> 面板为 HTTP 明文访问，`admin/admin` 仅适合测试或受控环境；公网长期使用建议自行在面板前加 TLS 反向代理或改用强密码。
+
+### 验证结果
+
+已在 Debian 12（阿里云 ap-northeast-1）测试 VPS 上通过上面的公网链接连续执行两次：
+
+- 两次均成功（exit 0），原有 3x-ui 数据与旧监听端口被清空并重新安装官方最新版；
+- `systemctl is-active x-ui` 为 `active`，`ss -ltnp` 显示 `*:8080`（`[::]:8080`）监听；
+- `curl http://127.0.0.1:8080/jing/` 与 `curl http://<公网IP>:8080/jing/` 均返回 HTTP 200，页面标题为 `Sign in`；
+- 通过 `/jing/csrf-token` 取 token 后 POST `/jing/login`（`admin`/`admin`）返回 `{"success":true,...}`；
+- 外部多节点探测（巴西、加拿大、印度、俄罗斯、越南）访问 `http://<公网IP>:8080/jing/` 均为 HTTP 200。
+
+### 外部访问排错
+
+脚本安装成功不等于云侧一定放行。外部打不开时按顺序检查：
+
+1. **云安全组 / 云防火墙**：在云控制台确认实例入方向放行 **TCP 8080**（0.0.0.0/0 或你的来源 IP）。本脚本无法修改云安全组。
+2. **确认面板在监听所有网卡**：
+   ```bash
+   ss -ltnp | grep ':8080'
+   # 应看到 *:8080、0.0.0.0:8080 或 [::]:8080；若只有 127.0.0.1:8080 则外部不可达
+   /usr/local/x-ui/x-ui setting -show        # port: 8080 / webBasePath: /jing/
+   /usr/local/x-ui/x-ui setting -getListen   # listenIP 应为空（表示所有网卡）
+   ```
+3. **本机与公网分流对比**：
+   ```bash
+   curl -I http://127.0.0.1:8080/jing/
+   curl -I http://<公网IP>:8080/jing/
+   ```
+   本机 200 只能证明面板活着；需再从外部机器 `curl -v http://<公网IP>:8080/jing/`。部分云主机不支持 NAT 回环，本机访问自身公网 IP 失败不代表外部不可达，脚本此时只告警不失败。
+4. **本机防火墙 / nftables**：
+   ```bash
+   command -v ufw >/dev/null && ufw status
+   command -v firewall-cmd >/dev/null && firewall-cmd --list-all
+   command -v iptables >/dev/null && iptables -S
+   command -v nft >/dev/null && nft list ruleset
+   ```
+   重点看 INPUT 链是否有默认 `drop`/`reject` 且未放行 `dport 8080`；若使用 nftables 请手动在 input 链放行 TCP 8080。
+5. **Bad Gateway 与连接超时的区别**：
+   - **连接超时**：通常是对端网络不可达、云安全组未放行、或客户端/本地网络到该 IP 被阻断（可同时测试 22 端口对比，并用外部多节点探测确认）。
+   - **Bad Gateway / 502**：通常来自浏览器/系统代理、Clash/v2ray 等代理客户端、或前置 nginx/Caddy/网关，而不是 3x-ui 面板本身。检查浏览器代理设置，并在 VPS 上确认没有 nginx/caddy 占用 80/443 或反代到不存在的后端：
+     ```bash
+     ss -ltnp | grep -E ':(80|443)\s'
+     ```
+6. **面板未运行**：`systemctl status x-ui --no-pager`、`journalctl -u x-ui -n 50 --no-pager` 查看日志；面板日志应出现 `Web server running HTTP on [::]:8080`。
 
 
 ### 本地安装
