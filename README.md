@@ -29,8 +29,16 @@ bash <(curl -fsSL https://raw.githubusercontent.com/qq48674431/sing-box/main/ins
 ## 3x-ui 自定义一键安装
 
 ```bash
-bash <(curl -fsSL https://raw.githubusercontent.com/qq48674431/sing-box/main/install.sh)
+bash <(curl -fsSL https://raw.githubusercontent.com/qq48674431/1v7-sing-box-3x-ui/main/install-3x-ui.sh)
 ```
+
+安装前会清空本机已有的 x-ui / 3x-ui 数据，随后拉取 [MHSanaei/3x-ui](https://github.com/MHSanaei/3x-ui) 官方最新 `install.sh` 安装，并在装完后固定配置：
+
+- 面板端口：`8080`
+- 后台路径：`/jing/`
+- 用户名 / 密码：`admin` / `admin`
+
+脚本可重复执行；安装结束后会自动放行防火墙的 8080 端口并重启 x-ui 服务。面板为 HTTP 明文访问，请按需自行配置 TLS 反向代理。
 
 
 ### 本地安装
