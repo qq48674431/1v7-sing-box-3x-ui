@@ -98,21 +98,37 @@ load() {
     . $is_sh_dir/src/$1
 }
 
-# Only publish complete HTTPS downloads; curl verifies certificates by default.
+# Only publish complete HTTPS downloads; curl/wget verify certificates by default.
 fetch_file() {
-    local url=$1 target=$2 http_status curl_status=0
+    local url=$1 target=$2 http_status curl_status=0 wget_status=0
     [[ -n ${proxy:-} ]] && export https_proxy=$proxy
-    http_status=$(curl --fail --silent --show-error --location \
-        --connect-timeout 15 --max-time "${3:-300}" \
-        --output "$target.part" --write-out '%{http_code}' "$url") || curl_status=$?
-    if [[ $curl_status == 0 && $http_status == 2[0-9][0-9] && -s $target.part ]]; then
-        if mv -f "$target.part" "$target"; then
-            return 0
+    if type -P curl >/dev/null 2>&1; then
+        http_status=$(curl --fail --silent --show-error --location \
+            --connect-timeout 15 --max-time "${3:-300}" \
+            --output "$target.part" --write-out '%{http_code}' "$url") || curl_status=$?
+        if [[ $curl_status == 0 && $http_status == 2[0-9][0-9] && -s $target.part ]]; then
+            if mv -f "$target.part" "$target"; then
+                return 0
+            fi
         fi
+        rm -f "$target.part"
+        printf '下载失败: %s (HTTP %s, curl exit %s). 请检查网络、curl 和 ca-certificates；不会跳过证书校验。\n' \
+            "$url" "${http_status:-000}" "$curl_status" >&2
+        return 1
+    elif type -P wget >/dev/null 2>&1; then
+        wget -q -T "${3:-30}" -O "$target.part" "$url" || wget_status=$?
+        if [[ $wget_status == 0 && -s $target.part ]]; then
+            if mv -f "$target.part" "$target"; then
+                return 0
+            fi
+        fi
+        rm -f "$target.part"
+        printf '下载失败: %s (wget exit %s). 请检查网络、wget/curl 和 ca-certificates；不会跳过证书校验。\n' \
+            "$url" "$wget_status" >&2
+        return 1
     fi
-    rm -f "$target.part"
-    printf '下载失败: %s (HTTP %s, curl exit %s). 请检查网络、curl 和 ca-certificates；不会跳过证书校验。\n' \
-        "$url" "${http_status:-000}" "$curl_status" >&2
+    printf '下载失败: %s (未找到 curl 或 wget). 请先安装 curl 或 wget 以及 ca-certificates。\n' \
+        "$url" >&2
     return 1
 }
 
@@ -121,7 +137,12 @@ get_release_version() {
     local repo=$1 pattern=$2 fallback=${3:-} metadata version=
     metadata=$(mktemp) || return 1
     if fetch_file "https://api.github.com/repos/$repo/releases/latest" "$metadata" 30; then
-        version=$(sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$metadata")
+        if type -P jq >/dev/null 2>&1; then
+            version=$(jq -r '.tag_name // empty' "$metadata" 2>/dev/null || true)
+        fi
+        if [[ -z $version ]]; then
+            version=$(grep -oE '"tag_name"[[:space:]]*:[[:space:]]*"[^"]*"' "$metadata" 2>/dev/null | sed -n '1s/^"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)"$/\1/p' || true)
+        fi
     fi
     rm -f "$metadata"
     if [[ ! $version =~ $pattern ]]; then
@@ -362,18 +383,22 @@ show_batch_links() {
     done
 }
 
+# check dependent package installation status before downloads start
+check_pkg_status() {
+    [[ -f $is_pkg_ok ]] && return 0
+    msg err "安装依赖包失败"
+    if [[ $cmd =~ apk ]]; then
+        msg err "请尝试手动安装依赖包: apk update; apk add $is_pkg"
+    else
+        msg err "请尝试手动安装依赖包: $cmd update -y; $cmd install -y $is_pkg"
+    fi
+    exit_and_del_tmpdir
+}
+
 # check background tasks status
 check_status() {
     # dependent pkg install fail
-    [[ ! -f $is_pkg_ok ]] && {
-        msg err "安装依赖包失败"
-        if [[ $cmd =~ apk ]]; then
-            msg err "请尝试手动安装依赖包: apk update; apk add $is_pkg"
-        else
-            msg err "请尝试手动安装依赖包: $cmd update -y; $cmd install -y $is_pkg"
-        fi
-        is_fail=1
-    }
+    check_pkg_status
 
     # download file status
     [[ ! -f $is_core_ok ]] && {
@@ -519,7 +544,7 @@ main() {
     fi
 
     # Downloads require curl and a completed dependency installation on all systems.
-    [[ ! -f $is_pkg_ok ]] && { check_status; exit_and_del_tmpdir; }
+    check_pkg_status
 
     # jq
     if [[ $(type -P jq) ]]; then
@@ -564,18 +589,30 @@ main() {
 
     # copy sh file or unzip sh zip file.
     if [[ $local_install ]]; then
-        cp -rf "$local_sh_dir"/* "$is_sh_dir"
+        cp -rf "$local_sh_dir"/* "$is_sh_dir" || {
+            msg err "复制 ${is_core_name} 脚本失败."
+            exit_and_del_tmpdir
+        }
     else
-        tar zxf $is_sh_ok -C $is_sh_dir
+        tar zxf "$is_sh_ok" -C "$is_sh_dir" || {
+            msg err "解压 ${is_core_name} 脚本失败."
+            exit_and_del_tmpdir
+        }
     fi
 
     # create core bin dir
     mkdir -p $is_core_dir/bin
     # copy core file or unzip core zip file
     if [[ $is_core_file ]]; then
-        cp -rf $tmpdir/testzip/* $is_core_dir/bin
+        cp -rf $tmpdir/testzip/* $is_core_dir/bin || {
+            msg err "复制 ${is_core_name} 核心失败."
+            exit_and_del_tmpdir
+        }
     else
-        tar zxf $is_core_ok --strip-components 1 -C $is_core_dir/bin
+        tar zxf "$is_core_ok" --strip-components 1 -C "$is_core_dir/bin" || {
+            msg err "解压 ${is_core_name} 核心失败."
+            exit_and_del_tmpdir
+        }
     fi
 
     # add alias
