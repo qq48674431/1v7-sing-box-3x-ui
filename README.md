@@ -221,10 +221,14 @@ sing-box help          # 帮助
 
 | 资源 | 来源 |
 |------|------|
-| 安装脚本 | `github.com/qq48674431/sing-box` |
-| 脚本包 (code.tar.gz) | `github.com/qq48674431/sing-box/releases` |
-| sing-box 核心 | `github.com/qq48674431/sing-box/releases` |
-| jq | `github.com/qq48674431/sing-box/releases` |
+| 安装脚本 | `github.com/qq48674431/1v7-sing-box-3x-ui` |
+| 脚本包 (code.tar.gz) 与脚本自更新 | `github.com/qq48674431/1v7-sing-box-3x-ui/releases` |
+| sing-box 内核 | 官方 `github.com/SagerNet/sing-box/releases`，Linux amd64 / arm64 |
+| jq（系统未安装时） | 官方 `github.com/jqlang/jq/releases`，Linux amd64 / arm64；Alpine 优先使用系统包 |
+
+内核和 jq 优先查询 GitHub 最新稳定版；查询失败时分别回退到已核验资产存在的 `v1.14.13` 和 `jq-1.8.2`。`-v` 指定的内核版本直接从官方对应 Release 下载，不会被默认版本覆盖。
+
+下载保持 HTTPS 证书校验；失败会显示 URL、HTTP 状态码（未收到 HTTP 响应时为 `000`）和 curl 退出码，并在安装文件落盘前退出。证书验证失败时请安装或更新系统的 `ca-certificates`，不要跳过证书校验。依赖安装会先于下载完成，空文件和损坏的 tar.gz 不会进入安装阶段。
 
 ## 致谢
 

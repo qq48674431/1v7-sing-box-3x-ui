@@ -1,7 +1,7 @@
 #!/bin/bash
 
 author=qq48674431
-# github=https://github.com/qq48674431/sing-box
+# github=https://github.com/qq48674431/1v7-sing-box-3x-ui
 
 # bash fonts colors
 red='\e[31m'
@@ -45,15 +45,12 @@ is_openrc=$(type -P rc-service)
     err "此系统缺少 ${yellow}(systemctl 或 rc-service)${none}, 请安装 systemd 或确认 OpenRC 已启用."
 }
 
-# wget installed or none
-is_wget=$(type -P wget)
-
 # x64
 case $(uname -m) in
 amd64 | x86_64)
     is_arch=amd64
     ;;
-*aarch64* | *armv8*)
+arm64 | *aarch64* | *armv8*)
     is_arch=arm64
     ;;
 *)
@@ -70,8 +67,8 @@ is_conf_dir=$is_core_dir/conf
 is_log_dir=/var/log/$is_core
 is_sh_bin=/usr/local/bin/$is_core
 is_sh_dir=$is_core_dir/sh
-is_sh_repo=$author/$is_core
-is_pkg="wget tar bash"
+is_sh_repo=$author/1v7-sing-box-3x-ui
+is_pkg="curl wget tar bash"
 # Alpine: gcompat provides glibc compatibility for prebuilt binaries
 [[ $cmd =~ apk ]] && is_pkg="$is_pkg gcompat jq"
 is_config_json=$is_core_dir/config.json
@@ -101,10 +98,41 @@ load() {
     . $is_sh_dir/src/$1
 }
 
-# wget add --no-check-certificate
-_wget() {
-    [[ $proxy ]] && export https_proxy=$proxy
-    wget --no-check-certificate $*
+# Only publish complete HTTPS downloads; curl verifies certificates by default.
+fetch_file() {
+    local url=$1 target=$2 http_status curl_status=0
+    [[ -n ${proxy:-} ]] && export https_proxy=$proxy
+    http_status=$(curl --fail --silent --show-error --location \
+        --connect-timeout 15 --max-time "${3:-300}" \
+        --output "$target.part" --write-out '%{http_code}' "$url") || curl_status=$?
+    if [[ $curl_status == 0 && $http_status == 2[0-9][0-9] && -s $target.part ]]; then
+        if mv -f "$target.part" "$target"; then
+            return 0
+        fi
+    fi
+    rm -f "$target.part"
+    printf '下载失败: %s (HTTP %s, curl exit %s). 请检查网络、curl 和 ca-certificates；不会跳过证书校验。\n' \
+        "$url" "${http_status:-000}" "$curl_status" >&2
+    return 1
+}
+
+# The latest-release API excludes prereleases. Validate tags without needing jq.
+get_release_version() {
+    local repo=$1 pattern=$2 fallback=${3:-} metadata version=
+    metadata=$(mktemp) || return 1
+    if fetch_file "https://api.github.com/repos/$repo/releases/latest" "$metadata" 30; then
+        version=$(sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$metadata")
+    fi
+    rm -f "$metadata"
+    if [[ ! $version =~ $pattern ]]; then
+        if [[ -z $fallback ]]; then
+            printf '无法获取稳定版本: https://api.github.com/repos/%s/releases/latest\n' "$repo" >&2
+            return 1
+        fi
+        printf '无法获取 %s 最新稳定版，回退到 %s。\n' "$repo" "$fallback" >&2
+        version=$fallback
+    fi
+    printf '%s\n' "$version"
 }
 
 # print a mesage
@@ -169,10 +197,13 @@ install_pkg() {
 
 # download file
 download() {
+    local link name tmpfile is_ok jq_ver
     case $1 in
     core)
-        [[ ! $is_core_ver ]] && is_core_ver="v1.13.11"
-        link=https://github.com/${is_sh_repo}/releases/latest/download/${is_core}-${is_core_ver:1}-linux-${is_arch}.tar.gz
+        if [[ -z ${is_core_ver:-} ]]; then
+            is_core_ver=$(get_release_version "$is_core_repo" '^v[0-9]+\.[0-9]+\.[0-9]+$' v1.14.13) || return 1
+        fi
+        link=https://github.com/${is_core_repo}/releases/download/${is_core_ver}/${is_core}-${is_core_ver#v}-linux-${is_arch}.tar.gz
         name=$is_core_name
         tmpfile=$tmpcore
         is_ok=$is_core_ok
@@ -184,19 +215,24 @@ download() {
         is_ok=$is_sh_ok
         ;;
     jq)
-        link=https://github.com/${is_sh_repo}/releases/latest/download/jq-linux-$is_arch
+        jq_ver=$(get_release_version jqlang/jq '^jq-[0-9]+\.[0-9]+(\.[0-9]+)?$' jq-1.8.2) || return 1
+        link=https://github.com/jqlang/jq/releases/download/$jq_ver/jq-linux-$is_arch
         name="jq"
         tmpfile=$tmpjq
         is_ok=$is_jq_ok
         ;;
     esac
 
-    [[ $link ]] && {
-        msg warn "下载 ${name} > ${link}"
-        if _wget -t 3 -q -c $link -O $tmpfile; then
-            mv -f $tmpfile $is_ok
+    msg warn "下载 ${name} > ${link}"
+    fetch_file "$link" "$tmpfile" || return 1
+    if [[ $1 == core || $1 == sh ]]; then
+        if ! tar tzf "$tmpfile" >/dev/null 2>&1; then
+            printf '下载文件不是有效的 tar.gz: %s\n' "$link" >&2
+            rm -f "$tmpfile"
+            return 1
         fi
-    }
+    fi
+    mv -f "$tmpfile" "$is_ok"
 }
 
 # === IP detection (inline, no external file dependency) ===
@@ -340,35 +376,23 @@ check_status() {
     }
 
     # download file status
-    if [[ $is_wget ]]; then
-        [[ ! -f $is_core_ok ]] && {
-            msg err "下载 ${is_core_name} 失败"
-            is_fail=1
-        }
-        [[ ! -f $is_sh_ok ]] && {
-            msg err "下载 ${is_core_name} 脚本失败"
-            is_fail=1
-        }
-        [[ ! -f $is_jq_ok ]] && {
-            msg err "下载 jq 失败"
-            is_fail=1
-        }
-    else
-        [[ ! $is_fail ]] && {
-            is_wget=1
-            [[ ! $is_core_file ]] && download core &
-            [[ ! $local_install ]] && download sh &
-            [[ $jq_not_found ]] && download jq &
-            get_ip
-            wait
-            check_status
-        }
-    fi
+    [[ ! -f $is_core_ok ]] && {
+        msg err "下载 ${is_core_name} 失败"
+        is_fail=1
+    }
+    [[ ! -f $is_sh_ok ]] && {
+        msg err "下载 ${is_core_name} 脚本失败"
+        is_fail=1
+    }
+    [[ ! -f $is_jq_ok ]] && {
+        msg err "下载 jq 失败"
+        is_fail=1
+    }
 
     # found fail status, remove tmp dir and exit.
-    [[ $is_fail ]] && {
+    if [[ -n ${is_fail:-} ]]; then
         exit_and_del_tmpdir
-    }
+    fi
 }
 
 # parameters check
@@ -428,8 +452,8 @@ pass_args() {
 
 # exit and remove tmpdir
 exit_and_del_tmpdir() {
-    rm -rf $tmpdir
-    [[ ! $1 ]] && {
+    rm -rf "$tmpdir"
+    [[ -z ${1:-} ]] && {
         msg err "哦豁.."
         msg err "安装过程出现错误..."
         echo -e "反馈问题) https://github.com/${is_sh_repo}/issues"
@@ -487,8 +511,11 @@ main() {
         apk add $is_pkg &>/dev/null
         [[ $? == 0 ]] && >$is_pkg_ok
     else
-        install_pkg $is_pkg &
+        install_pkg $is_pkg
     fi
+
+    # Downloads require curl and a completed dependency installation on all systems.
+    [[ ! -f $is_pkg_ok ]] && { check_status; exit_and_del_tmpdir; }
 
     # jq
     if [[ $(type -P jq) ]]; then
@@ -496,13 +523,11 @@ main() {
     else
         jq_not_found=1
     fi
-    # if wget installed. download core, sh, jq, get ip
-    [[ $is_wget ]] && {
-        [[ ! $is_core_file ]] && download core &
-        [[ ! $local_install ]] && download sh &
-        [[ $jq_not_found ]] && download jq &
-        get_ip
-    }
+    # Download only after dependencies are available, including on fresh machines.
+    [[ ! $is_core_file ]] && download core &
+    [[ ! $local_install ]] && download sh &
+    [[ $jq_not_found ]] && download jq &
+    get_ip
 
     # waiting for background tasks is done
     wait
