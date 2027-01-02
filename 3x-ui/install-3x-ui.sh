@@ -3,12 +3,12 @@
 # 3x-ui 自定义一键安装脚本（固定配置：8080 / /jing/ / admin / admin）
 #
 # 即时执行（注意：bash <(curl ...) 无法可靠传递下载失败退出码，自动化请用下方受检入口）：
-#   bash <(curl -fsSL https://raw.githubusercontent.com/qq48674431/1v7-sing-box-3x-ui/main/install-3x-ui.sh)
+#   bash <(curl -fsSL https://raw.githubusercontent.com/qq48674431/1v7-sing-box-3x-ui-L2/main/3x-ui/install-3x-ui.sh)
 #
 # 受检入口（先显式下载并校验成功，再执行；下载失败非零退出，不触碰旧数据）：
 #   tmp="$(mktemp)" || exit 1
 #   if ! curl -fsSL --connect-timeout 15 --max-time 60 \
-#       "https://raw.githubusercontent.com/qq48674431/1v7-sing-box-3x-ui/main/install-3x-ui.sh" -o "$tmp" \
+#       "https://raw.githubusercontent.com/qq48674431/1v7-sing-box-3x-ui-L2/main/3x-ui/install-3x-ui.sh" -o "$tmp" \
 #       || [ ! -s "$tmp" ] || ! bash -n "$tmp"; then
 #       echo "3x-ui installer download/check failed" >&2; rm -f "$tmp"; exit 1
 #   fi

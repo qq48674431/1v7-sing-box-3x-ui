@@ -1,5 +1,7 @@
 # 1v7-sing-box 一键安装：步骤与流程
 
+> **目录重构与修复更新说明**：仓库已更名为 `qq48674431/1v7-sing-box-3x-ui-L2` 并按项目拆分为 `sing-box/`、`3x-ui/`、`l2tp/`；当前推荐入口已迁至 `https://raw.githubusercontent.com/qq48674431/1v7-sing-box-3x-ui-L2/main/sing-box/install.sh`（根 `install.sh` 保留为兼容转发壳），且核心/jq 404 下载修复（`Ajing/fix-core-download@2ec9e19`）已合入 `main`。正文保留 2027-01-02 对 `ca9cf4e` 的静态盘点行号与历史实测证据，阅读时请结合当前目录 `sing-box/` 及 [sing-box/README.md](../README.md)。
+
 ## 1. 一句话定位与证据范围
 
 `install.sh` 为 root 安装 sing-box 核心、管理脚本、七种默认入站及服务；按包管理器识别 Ubuntu/Debian、CentOS、SUSE、Alpine，接受 amd64/x86_64 与 aarch64/armv8，要求存在 systemctl 或 rc-service（`install.sh:34–76`）。
@@ -190,7 +192,7 @@ flowchart TD
 2027-01-02 本次已在 Windows Git Bash 5.3.20 **仅解析**以下 14 个当前脚本，`bash -n` 全通过；未 source 或执行它们。
 
 ```bash
-for script in install.sh sing-box.sh install-3x-ui.sh src/*.sh; do
+for script in install.sh install-3x-ui.sh sing-box/install.sh sing-box/sing-box.sh 3x-ui/install-3x-ui.sh sing-box/src/*.sh; do
     bash -n "$script" || exit 1
 done
 git diff --check

@@ -1,7 +1,7 @@
 #!/bin/bash
 
 author=qq48674431
-# github=https://github.com/qq48674431/1v7-sing-box-3x-ui
+# github=https://github.com/qq48674431/1v7-sing-box-3x-ui-L2
 
 # bash fonts colors
 red='\e[31m'
@@ -82,7 +82,7 @@ is_conf_dir=$is_core_dir/conf
 is_log_dir=/var/log/$is_core
 is_sh_bin=/usr/local/bin/$is_core
 is_sh_dir=$is_core_dir/sh
-is_sh_repo=$author/1v7-sing-box-3x-ui
+is_sh_repo=$author/1v7-sing-box-3x-ui-L2
 is_pkg="curl wget unzip tar qrencode bash"
 is_config_json=$is_core_dir/config.json
 is_caddy_bin=/usr/local/bin/caddy

@@ -14,10 +14,10 @@
 ## 2. 一键命令与当前可用性
 
 ```bash
-bash <(curl -fsSL https://raw.githubusercontent.com/qq48674431/1v7-sing-box-3x-ui/main/l2tp/install-l2tp.sh)
+bash <(curl -fsSL https://raw.githubusercontent.com/qq48674431/1v7-sing-box-3x-ui-L2/main/l2tp/install-l2tp.sh)
 ```
 
-仓库地址已由本地 `git remote -v` 核对；这是重构后预定入口，**尚无实现，不能据此安装**，本次未请求该脚本 URL，也未执行此命令。
+仓库已更名为 `qq48674431/1v7-sing-box-3x-ui-L2` 并完成三目录重构（详见 [../../README.md](../../README.md)）；这是重构后预定入口，**尚无实现，不能据此安装**，本次未请求该脚本 URL，也未执行此命令。
 调用端需预装 Bash、curl、CA 证书；Alpine 的 BusyBox `sh` 不能替代 Bash。后续自动化入口应先下载到受限临时文件，检查下载退出码、非空和 `bash -n`，再经授权运行。
 进程替换中的 curl 失败不保证成为外层 Bash 的失败退出码；沿用 R 的受检入口原则，不将一行命令视为事务保证。
 
@@ -188,8 +188,9 @@ EXIT trap 只删除本次登记的临时文件，不自动卸包、清空规则�
 本次只新增本文件；2027-01-02 在 Windows Git Bash 仅解析现有 3x-ui 脚本，`bash -n` 通过，不 source、不执行；文档 `git diff --check` 与暂存区检查通过。L2TP 安装器不存在，以下未来检查须待实现后执行。
 
 ```bash
-# 本次的文档/参考脚本静态检查
+# 当前参考脚本与转发壳静态检查
 bash -n install-3x-ui.sh
+bash -n 3x-ui/install-3x-ui.sh
 git diff --check
 git diff --cached --check
 # 待实现后的语法检查，不代表已运行

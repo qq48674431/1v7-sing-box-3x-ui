@@ -1,7 +1,7 @@
 #!/bin/bash
 
 author=qq48674431
-# github=https://github.com/qq48674431/1v7-sing-box-3x-ui
+# github=https://github.com/qq48674431/1v7-sing-box-3x-ui-L2
 
 # bash fonts colors
 red='\e[31m'
@@ -67,7 +67,7 @@ is_conf_dir=$is_core_dir/conf
 is_log_dir=/var/log/$is_core
 is_sh_bin=/usr/local/bin/$is_core
 is_sh_dir=$is_core_dir/sh
-is_sh_repo=$author/1v7-sing-box-3x-ui
+is_sh_repo=$author/1v7-sing-box-3x-ui-L2
 is_pkg="curl wget tar bash"
 # Alpine: gcompat provides glibc compatibility for prebuilt binaries
 [[ $cmd =~ apk ]] && is_pkg="$is_pkg gcompat jq"
@@ -409,9 +409,13 @@ pass_args() {
             shift 2
             ;;
         -l | --local-install)
-            [[ ! -f ${PWD}/src/core.sh || ! -f ${PWD}/$is_core.sh ]] && {
-                err "当前目录 (${PWD}) 非完整的脚本目录."
-            }
+            if [[ -f ${PWD}/src/core.sh && -f ${PWD}/$is_core.sh ]]; then
+                local_sh_dir=$PWD
+            elif [[ -f ${PWD}/sing-box/src/core.sh && -f ${PWD}/sing-box/$is_core.sh ]]; then
+                local_sh_dir=${PWD}/sing-box
+            else
+                err "当前目录 (${PWD}) 非完整的脚本目录（请在 sing-box 目录或仓库根目录运行）."
+            fi
             local_install=1
             shift 1
             ;;
@@ -494,7 +498,7 @@ main() {
     # local dir install sh script
     [[ $local_install ]] && {
         >$is_sh_ok
-        msg warn "${yellow}本地获取安装脚本 > $PWD ${none}"
+        msg warn "${yellow}本地获取安装脚本 > $local_sh_dir ${none}"
     }
 
     if [[ $is_systemd ]]; then
@@ -560,7 +564,7 @@ main() {
 
     # copy sh file or unzip sh zip file.
     if [[ $local_install ]]; then
-        cp -rf $PWD/* $is_sh_dir
+        cp -rf "$local_sh_dir"/* "$is_sh_dir"
     else
         tar zxf $is_sh_ok -C $is_sh_dir
     fi

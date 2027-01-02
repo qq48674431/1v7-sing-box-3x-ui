@@ -1,12 +1,14 @@
 # 3x-ui 自定义一键安装：步骤与流程
 
+> **目录重构与合并更新说明**：仓库已更名为 `qq48674431/1v7-sing-box-3x-ui-L2` 并按项目拆分为 `sing-box/`、`3x-ui/`、`l2tp/`；修复版（`Ajing/3xui-oneclick-install@8c706f8`）已合入 `main` 并迁至 `3x-ui/install-3x-ui.sh`（根 `install-3x-ui.sh` 保留为兼容转发壳）。当前推荐入口为 `https://raw.githubusercontent.com/qq48674431/1v7-sing-box-3x-ui-L2/main/3x-ui/install-3x-ui.sh`，使用说明见 [3x-ui/README.md](../README.md)。正文保留 2027-01-02 静态盘点时的 `R`/`M` 对照与历史记录。
+
 ## 1. 一句话定位与版本边界
 
 这是以 root 运行的 Bash 重装包装器：预检并备份旧实例，再清空旧 x-ui 数据、执行官方安装器、固定 HTTP 面板配置，验证服务和一次登录会话（修复版 `install-3x-ui.sh:1309–1338`）。
 
 **本文以 `Ajing/3xui-oneclick-install@8c706f8` 修复版为准，该分支尚未合并入 main。**
 本文约定 `R:行号` = `git show Ajing/3xui-oneclick-install:install-3x-ui.sh`，共 1338 行；`M:行号` = `main@ca9cf4e:install-3x-ui.sh`，共 360 行。
-可从[修复版源文件](https://github.com/qq48674431/1v7-sing-box-3x-ui/blob/8c706f8/install-3x-ui.sh)核对 R 行号；本次只新增文档，没有合并或复制修复脚本。
+可从[修复版源文件](https://github.com/qq48674431/1v7-sing-box-3x-ui-L2/blob/8c706f8/install-3x-ui.sh)核对 R 行号；本文编写时只新增文档，未合并或复制修复脚本（后续合并与路径迁移见文首说明）。
 
 - 来源：本地 Git、README、两版脚本及 Release 工作流；采集时间：2027-01-02（Asia/Shanghai）；已验证：静态读取及分支祖先关系，未验证真实主机状态。
 - `git remote -v` 指向 `https://github.com/qq48674431/1v7-sing-box-3x-ui.git`；`git merge-base --is-ancestor Ajing/3xui-oneclick-install main` 返回 1。
@@ -173,8 +175,9 @@ R 没有安装参数解析器，`main "$@"` 也不使用位置参数；**`-h/--h
 
 ```bash
 bash -n install-3x-ui.sh
+bash -n 3x-ui/install-3x-ui.sh
 git show Ajing/3xui-oneclick-install:install-3x-ui.sh | bash -n
-for script in install.sh sing-box.sh src/*.sh; do bash -n "$script" || exit 1; done
+for script in install.sh sing-box/install.sh sing-box/sing-box.sh sing-box/src/*.sh; do bash -n "$script" || exit 1; done
 git diff --check
 git diff --cached --check
 ```
